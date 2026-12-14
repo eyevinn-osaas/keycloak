@@ -137,6 +137,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 public abstract class AbstractMigrationTest extends AbstractKeycloakTest {
     public static final String MIGRATION = "Migration";
     public static final String MIGRATION2 = "Migration2";
+    private static final String PREFERRED_DEFAULT_LOGIN_THEME = "keycloak.v3";
     protected RealmResource migrationRealm;
     protected RealmResource migrationRealm2;
     protected RealmResource masterRealm;
@@ -194,12 +195,21 @@ public abstract class AbstractMigrationTest extends AbstractKeycloakTest {
         assertThat("Login theme modified for test purposes", rep.getLoginTheme(), anyOf(nullValue(), equalTo(PREFERRED_DEFAULT_LOGIN_THEME)));
         Assertions.assertNull(rep.getEmailTheme(), "Email theme was not modified");
         // there should be either new default or left null if not set
-        assertThat("Account theme was not modified", rep.getAccountTheme(), anyOf(equalTo("keycloak.v2"), nullValue()));
+        assertThat("Account theme was not modified", rep.getAccountTheme(), anyOf(equalTo("keycloak.v4"), nullValue()));
         // check the client theme is also removed
         List<ClientRepresentation> client = realm.clients().findByClientId("migration-saml-client");
         Assertions.assertNotNull(client, "migration-saml-client client is missing");
         Assertions.assertEquals(1, client.size(), "migration-saml-client client is missing");
         Assertions.assertNull(client.get(0).getAttributes().get(DefaultThemeSelectorProvider.LOGIN_THEME_KEY), "migration-saml-client login theme was not removed");
+    }
+
+    private void assertClientLoginTheme(RealmResource realm, String clientId, String expectedTheme) {
+        List<ClientRepresentation> clients = realm.clients().findByClientId(clientId);
+        Assertions.assertEquals(1, clients.size(), clientId + " client is missing");
+        Map<String, String> attributes = clients.get(0).getAttributes();
+        Assertions.assertEquals(expectedTheme,
+                attributes == null ? null : attributes.get(DefaultThemeSelectorProvider.LOGIN_THEME_KEY),
+                clientId + " login theme was not migrated correctly");
     }
 
     protected void testHttpChallengeFlow(RealmResource realm) {
@@ -473,6 +483,34 @@ public abstract class AbstractMigrationTest extends AbstractKeycloakTest {
         testLdapBinaryAttributeDecoderMigration(migrationRealm2);
         testLdapGroupAttributeDecoderMigration(migrationRealm2);
         testAuthnContextClassRefIsPresent(migrationRealm);
+    }
+
+    protected void testMigrationTo27_0_0(RealmResource realmWithUnsetTheme) {
+        Assertions.assertEquals(PREFERRED_DEFAULT_LOGIN_THEME, migrationRealm.toRepresentation().getLoginTheme(),
+                "Login v1 realm theme was not migrated to keycloak.v3");
+        Assertions.assertEquals("custom-theme", migrationRealm2.toRepresentation().getLoginTheme(),
+                "Custom login theme should be preserved");
+        Assertions.assertNull(realmWithUnsetTheme.toRepresentation().getLoginTheme(),
+                "Unset login theme should be preserved");
+
+        assertClientLoginTheme(migrationRealm, "migration-test-client", PREFERRED_DEFAULT_LOGIN_THEME);
+        assertClientLoginTheme(migrationRealm, "broker", "keycloak-custom");
+        assertClientLoginTheme(migrationRealm, "admin-cli", null);
+        List<ComponentRepresentation> policies = migrationRealm.components()
+                .query(null, "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy");
+        assertTrue(policies.stream().noneMatch(p -> "default-roles".equals(p.getProviderId())
+                || "allowed-protocol-mappers".equals(p.getProviderId())), "Retired client registration policies must be removed");
+        assertTrue(policies.stream().anyMatch(p -> "scope".equals(p.getProviderId()) && "authenticated".equals(p.getSubType())),
+                "Authenticated Full Scope Disabled policy must be added");
+        assertTrue(policies.stream().anyMatch(p -> "trusted-hosts".equals(p.getProviderId()) && "anonymous".equals(p.getSubType())),
+                "Anonymous Trusted Hosts policy must be retained");
+
+        Assertions.assertEquals("keycloak.v4", migrationRealm.toRepresentation().getAccountTheme(),
+                "Legacy account theme was not migrated to keycloak.v4");
+        Assertions.assertNull(migrationRealm2.toRepresentation().getAccountTheme(),
+                "Unset account theme should be preserved");
+        Assertions.assertNull(realmWithUnsetTheme.toRepresentation().getAccountTheme(),
+                "Unset account theme should be preserved");
     }
 
     private void testAuthnContextClassRefIsPresent(RealmResource realm) {

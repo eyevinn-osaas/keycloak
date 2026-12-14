@@ -44,6 +44,7 @@ import org.keycloak.models.utils.ModelToRepresentation;
 import org.keycloak.models.utils.RepresentationToModel;
 import org.keycloak.protocol.LoginProtocol;
 import org.keycloak.protocol.LoginProtocolFactory;
+import org.keycloak.protocol.ProtocolMapperUtils;
 import org.keycloak.protocol.oidc.scope.CustomRegexScopeType;
 import org.keycloak.protocol.oidc.scope.ParameterizedScopeTypeProvider;
 import org.keycloak.representations.idm.ClientScopeRepresentation;
@@ -126,11 +127,21 @@ public class ClientScopeResource {
     })
     public Response update(final ClientScopeRepresentation rep) {
         auth.clients().requireManageClientScopes();
+        // Currently RepresentationToModel.updateClientScope does not update protocol mappers from representation,
+        // but this check ensures the mapper-type allowlist is enforced in case updating protocol mappers is supported in the future.
+        if (rep.getProtocolMappers() != null) {
+            Set<String> changedMapperTypes = ProtocolMapperUtils.getChangedOrDeletedMapperTypes(
+                    clientScope.getProtocolMappersStream(), rep.getProtocolMappers());
+            if (!changedMapperTypes.isEmpty()) {
+                ProtocolMappersResource.requireManageProtocolMappers(auth, realm, changedMapperTypes);
+            }
+        }
         rep.setId(clientScope.getId());
         if (rep.getProtocol() == null) {
             rep.setProtocol(clientScope.getProtocol());
         }
         ClientScopeResource.validateClientScope(session, rep);
+        ClientScopeResource.validateClientScopeGuiOrder(rep);
         validateParameterizedScopeUpdate(rep);
         try {
             LoginProtocolFactory loginProtocolFactory = //
@@ -237,6 +248,29 @@ public class ClientScopeResource {
     public static void validateClientScopeName(String name) throws ErrorResponseException {
         if (!scopeNamePattern.matcher(name).matches()) {
             String message = String.format("Unexpected name \"%s\" for ClientScope", name);
+            throw ErrorResponse.error(message, Response.Status.BAD_REQUEST);
+        }
+    }
+
+    /**
+     * Validates that the display order of the client scope, when set, is an integer.
+     * A blank value is accepted because it means that the display order is not set.
+     *
+     * @param clientScope clientScope to validate
+     * @throws ErrorResponseException if the display order is not an integer
+     */
+    public static void validateClientScopeGuiOrder(ClientScopeRepresentation clientScope) throws ErrorResponseException {
+        if (clientScope.getAttributes() == null) {
+            return;
+        }
+        String guiOrder = clientScope.getAttributes().get(ClientScopeModel.GUI_ORDER);
+        if (guiOrder == null || guiOrder.trim().isEmpty()) {
+            return;
+        }
+        try {
+            Integer.parseInt(guiOrder);
+        } catch (NumberFormatException e) {
+            String message = String.format("Unexpected value \"%s\" for ClientScope attribute \"%s\", expected an integer", guiOrder, ClientScopeModel.GUI_ORDER);
             throw ErrorResponse.error(message, Response.Status.BAD_REQUEST);
         }
     }

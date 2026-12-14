@@ -205,16 +205,11 @@ public abstract class AbstractQuarkusDeployableContainer implements DeployableCo
 
         if ("local".equals(cacheMode)) {
             commands.add("--cache=local");
-            // Save ~2s for each Quarkus startup, when we know ISPN cluster is empty. See https://github.com/keycloak/keycloak/issues/21033
-//            commands.add("-Djgroups.join_timeout=10");
+        } else if ("default".equals(cacheMode)) {
+            commands.add("--cache=ispn");
         } else {
             commands.add("--cache=ispn");
             commands.add("--cache-config-file=cluster-" + cacheMode + ".xml");
-
-            var stack = System.getProperty("auth.server.quarkus.cluster.stack");
-            if (stack != null) {
-                commands.add("--cache-stack=" + stack);
-            }
         }
 
         log.debugf("FIPS Mode: %s", configuration.getFipsMode());
@@ -452,8 +447,6 @@ public abstract class AbstractQuarkusDeployableContainer implements DeployableCo
         }
 
         commands.add("--log-level=INFO,org.keycloak.common.crypto:TRACE,org.keycloak.crypto:TRACE,org.keycloak.truststore:TRACE");
-
-        configuration.appendJavaOpts("-Djava.security.properties=" + System.getProperty("auth.server.java.security.file"));
     }
 
     private Collection<String> getDefaultFeatures() {

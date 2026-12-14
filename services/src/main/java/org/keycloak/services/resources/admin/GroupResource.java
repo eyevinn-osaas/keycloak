@@ -49,6 +49,7 @@ import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.models.utils.ModelToRepresentation;
+import org.keycloak.organization.utils.Organizations;
 import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.representations.idm.ManagementPermissionReference;
 import org.keycloak.representations.idm.UserRepresentation;
@@ -57,6 +58,7 @@ import org.keycloak.services.resources.KeycloakOpenAPI;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionManagement;
 import org.keycloak.services.resources.admin.fgap.AdminPermissions;
+import org.keycloak.services.validation.Validation;
 import org.keycloak.utils.GroupUtils;
 import org.keycloak.utils.ProfileHelper;
 
@@ -144,6 +146,10 @@ public class GroupResource {
         }
 
         if (!Objects.equals(groupName, group.getName())) {
+            if (Validation.containsControlCharacters(groupName)) {
+                throw ErrorResponse.error("Group name contains control characters", Response.Status.BAD_REQUEST);
+            }
+
             boolean exists = siblings().filter(s -> !Objects.equals(s.getId(), group.getId()))
                     .anyMatch(s -> Objects.equals(s.getName(), groupName));
             if (exists) {
@@ -246,6 +252,13 @@ public class GroupResource {
             throw ErrorResponse.error("Group name is missing", Response.Status.BAD_REQUEST);
         }
 
+        // validate the name only when a new subgroup is created; requests that move an
+        // existing group (rep.id present) do not apply the name, so the stored name
+        // of legacy groups must not be rejected here
+        if (rep.getId() == null && Validation.containsControlCharacters(groupName)) {
+            throw ErrorResponse.error("Group name contains control characters", Response.Status.BAD_REQUEST);
+        }
+
         try {
             Response.ResponseBuilder builder = Response.status(204);
             GroupModel child;
@@ -254,11 +267,15 @@ public class GroupResource {
                 if (child == null) {
                     throw new NotFoundException("Could not find child by id");
                 }
+                if (Organizations.isOrganizationGroup(child)) {
+                    throw ErrorResponse.error("Cannot manage organization related group via non Organization API.", Response.Status.BAD_REQUEST);
+                }
                 auth.groups().requireManage(child);
                 if (KeycloakModelUtils.isDescendantOfOrSelf(group, child)) {
                     throw ErrorResponse.error("Cannot move group '" + child.getName() + "' under itself or its descendants", Response.Status.BAD_REQUEST);
                 }
                 if (!Objects.equals(child.getParentId(), group.getId())) {
+                    GroupUtils.checkAdminGroupRoles(group, auth);
                     realm.moveGroup(child, group);
                 }
                 adminEvent.operation(OperationType.UPDATE);

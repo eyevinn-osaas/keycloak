@@ -27,24 +27,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.keycloak.authentication.authenticators.client.X509ClientAuthenticator;
 import org.keycloak.authentication.authenticators.util.LoAUtil;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.Constants;
+import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.utils.ProtocolMapperValidationUtil;
 import org.keycloak.protocol.LoginProtocol;
 import org.keycloak.protocol.LoginProtocolFactory;
+import org.keycloak.protocol.ProtocolMapper;
 import org.keycloak.protocol.ProtocolMapperConfigException;
 import org.keycloak.protocol.oidc.OIDCConfigAttributes;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.grants.ciba.CibaClientValidation;
-import org.keycloak.protocol.oidc.mappers.PairwiseSubMapperHelper;
 import org.keycloak.protocol.oidc.utils.AcrUtils;
-import org.keycloak.protocol.oidc.utils.PairwiseSubMapperUtils;
 import org.keycloak.protocol.oidc.utils.PairwiseSubMapperValidator;
 import org.keycloak.protocol.oidc.utils.SubjectType;
 import org.keycloak.protocol.saml.SamlProtocol;
-import org.keycloak.representations.idm.ProtocolMapperRepresentation;
 import org.keycloak.representations.oidc.OIDCClientRepresentation;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.services.util.ResolveRelative;
@@ -52,7 +51,6 @@ import org.keycloak.utils.StringUtil;
 
 import org.jboss.logging.Logger;
 
-import static org.keycloak.models.utils.ModelToRepresentation.toRepresentation;
 import static org.keycloak.services.managers.ResourceAdminManager.CLIENT_SESSION_HOST_PROPERTY;
 
 public class DefaultClientValidationProvider implements ClientValidationProvider {
@@ -65,14 +63,13 @@ public class DefaultClientValidationProvider implements ClientValidationProvider
         validateClientId(context);
         validateProtocol(context);
         validateUrls(context);
-        validatePairwiseInClientModel(context);
+        validateProtocolMappers(context);
         new CibaClientValidation(context).validate();
         validateJwks(context);
         validateAcrLoaMap(context);
         validateDefaultAcrValues(context);
         validateMinimumAcrValue(context);
         validateClientSessionTimeout(context);
-        validateX509Credentials(context);
 
         return context.toResult();
     }
@@ -167,6 +164,30 @@ public class DefaultClientValidationProvider implements ClientValidationProvider
                 }
             }
         });
+    }
+
+    /**
+     * Validates every installed mapper through {@link ProtocolMapper#validateConfig} on paths that write a whole
+     * client. Imports must call this after the referenced clients have been created.
+     * Each mapper is validated on its own, because the contract of
+     * {@link ValidationContext} is to collect all errors of a client whereas
+     * {@link ProtocolMapper#validateConfig} reports only the first one it finds.
+     */
+    private void validateProtocolMappers(ValidationContext<ClientModel> context) {
+        KeycloakSession session = context.getSession();
+        ClientModel client = context.getObjectToValidate();
+        RealmModel realm = client.getRealm();
+
+        client.getProtocolMappersStream().toList()
+                .forEach(mapperModel -> {
+                    try {
+                        ProtocolMapperValidationUtil.validateProtocolMapper(session, realm, client, mapperModel);
+                    } catch (ProtocolMapperConfigException e) {
+                        logger.warnf("Invalid configuration for protocol mapper '%s' on client '%s': %s",
+                                mapperModel.getName(), client.getClientId(), e.getMessage());
+                        context.addError("protocolMappers", ProtocolMapperValidationUtil.INVALID_CONFIG_MESSAGE);
+                    }
+                });
     }
 
     private void checkUri(ClientUriField uriField, ClientUriField.ValidationMessages field, String url, ValidationContext<ClientModel> context, boolean checkValidUrl, boolean checkFragment) {
@@ -267,15 +288,6 @@ public class DefaultClientValidationProvider implements ClientValidationProvider
         }
         catch (URISyntaxException e) {
             context.addError(field.fieldId(), field.invalid(), field.invalidKey());
-        }
-    }
-
-    private void validatePairwiseInClientModel(ValidationContext<ClientModel> context) {
-        List<ProtocolMapperRepresentation> foundPairwiseMappers = PairwiseSubMapperUtils.getPairwiseSubMappers(toRepresentation(context.getObjectToValidate(), context.getSession()));
-
-        for (ProtocolMapperRepresentation foundPairwise : foundPairwiseMappers) {
-            String sectorIdentifierUri = PairwiseSubMapperHelper.getSectorIdentifierUri(foundPairwise);
-            validatePairwise(context, sectorIdentifierUri);
         }
     }
 
@@ -433,21 +445,6 @@ public class DefaultClientValidationProvider implements ClientValidationProvider
             }
         }
 
-    }
-
-    private void validateX509Credentials(ValidationContext<ClientModel> context) {
-        ClientModel client = context.getObjectToValidate();
-        if (!client.isPublicClient() && !client.isBearerOnly() && X509ClientAuthenticator.PROVIDER_ID.equals(client.getClientAuthenticatorType())) {
-            // TODO: return validation error for keycloak 27.0
-            if (Boolean.parseBoolean(client.getAttribute(X509ClientAuthenticator.ATTR_ALLOW_REGEX_PATTERN_COMPARISON))) {
-                logger.warnf("Option '%s' is deprecated. Please configure the X.509 client authenticator to use exact Subject DN for client '%s' in realm '%s'.",
-                        X509ClientAuthenticator.ATTR_ALLOW_REGEX_PATTERN_COMPARISON, client.getClientId(), context.getSession().getContext().getRealm().getName());
-            }
-            if (StringUtil.isBlank(client.getAttribute(X509ClientAuthenticator.ATTR_CA_SUBJECT_DN))) {
-                logger.warnf("Option '%s' is null or empty, this configuration is deprecated, please configure it for better security for client '%s' in realm '%s'",
-                        X509ClientAuthenticator.ATTR_CA_SUBJECT_DN, client.getClientId(), context.getSession().getContext().getRealm().getName());
-            }
-        }
     }
 
     private Integer parseIntAttribute(String value) {

@@ -116,7 +116,6 @@ public class ClientRegistrationPolicyManager {
     private static void triggerPolicies(KeycloakSession session, ClientRegistrationProvider provider, RegistrationAuth authType,
                                         String opDescription, ClientRegOperation op) throws ClientRegistrationPolicyException {
         RealmModel realm = session.getContext().getRealm();
-
         String policyTypeKey = getComponentTypeKey(authType);
         realm.getComponentsStream(realm.getId(), ClientRegistrationPolicy.class.getName())
                 .filter(componentModel -> Objects.equals(componentModel.getSubType(), policyTypeKey))

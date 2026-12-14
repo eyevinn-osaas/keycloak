@@ -1,7 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { Logic } from "@keycloak/keycloak-admin-client/lib/defs/policyRepresentation.js";
 import adminClient from "../utils/AdminClient.ts";
-import { clickSaveButton, selectItem } from "../utils/form.ts";
+import {
+  clickCancelButton,
+  clickSaveButton,
+  selectItem,
+} from "../utils/form.ts";
 import { login } from "../utils/login.ts";
 import {
   assertAxeViolations,
@@ -157,6 +161,27 @@ test.describe.serial("Client authentication subtab", () => {
     await assertRowExists(page, "The scope");
   });
 
+  test("Should cancel editing a scope and return to the scopes list", async ({
+    page,
+  }) => {
+    await goToScopesSubTab(page);
+    await clickTableRowItem(page, "The scope");
+
+    // The edit form keeps its Revert button and gains a Cancel button that
+    // navigates back without saving, like resources, policies and permissions.
+    await expect(page.getByTestId("revert")).toBeVisible();
+    await fillForm(page, { displayName: "Should not be saved" });
+    await clickCancelButton(page);
+
+    await expect(page).toHaveURL(/\/authorization\/scopes$/);
+    await assertRowExists(page, "The scope");
+
+    await clickTableRowItem(page, "The scope");
+    await expect(page.getByTestId("displayName")).toHaveValue(
+      "Display something",
+    );
+  });
+
   test("Should create a permission", async ({ page }) => {
     await goToPermissionsSubTab(page);
 
@@ -203,6 +228,35 @@ test.describe.serial("Client authentication subtab", () => {
     await inputClient(page, "master-realm");
     await clickSaveButton(page);
     await assertNotificationMessage(page, "Successfully created the policy");
+  });
+
+  test("Should retain a missing group path when editing a policy", async ({
+    page,
+  }) => {
+    const policy = {
+      name: "Policy with a missing group path",
+      type: "group",
+      groups: [{ path: "/missing-policy-group" }],
+    };
+    await adminClient.createAuthzPolicy(clientId, policy);
+
+    await goToPoliciesSubTab(page);
+    await clickTableRowItem(page, policy.name);
+    const missingGroup = page.getByText("Missing group", { exact: true });
+    await expect(missingGroup).toBeVisible();
+    await fillForm(page, { description: "Updated description" });
+
+    const update = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().includes("/authz/resource-server/policy/group/"),
+    );
+    await clickSaveButton(page);
+    expect((await update).ok()).toBeTruthy();
+
+    await page.reload();
+    await missingGroup.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(policy.groups[0].path);
   });
 
   test("Should copy auth details", async ({ page, context, browserName }) => {

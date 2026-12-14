@@ -17,16 +17,11 @@
 
 package org.keycloak.services.clientregistration;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.Response;
@@ -45,7 +40,6 @@ import org.keycloak.models.ClientScopeModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.RealmModel;
-import org.keycloak.models.RoleModel;
 import org.keycloak.models.utils.ModelToRepresentation;
 import org.keycloak.models.utils.RepresentationToModel;
 import org.keycloak.models.utils.StripSecretsUtils;
@@ -106,15 +100,10 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
 
             // Service accounts and authorization services are
             // allowed during registration via grant types; escalation risk is guarded on client update.
+            validateUntrustedAttributes(client, null);
             stripPrivilegedAttributes(client);
 
             ClientModel clientModel = ClientManager.createClient(session, realm, client);
-
-            if (client.getDefaultRoles() != null) {
-                for (String name : client.getDefaultRoles()) {
-                    addDefaultRole(clientModel, name);
-                }
-            }
 
             if (clientModel.isServiceAccountsEnabled()) {
                 new ClientManager(new RealmManager(session)).enableServiceAccount(clientModel);
@@ -148,11 +137,6 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
             }
 
             client.setDirectAccessGrantsEnabled(clientModel.isDirectAccessGrantsEnabled());
-
-            Stream<String> defaultRolesNames = getDefaultRolesStream(clientModel);
-            if (defaultRolesNames != null) {
-                client.setDefaultRoles(defaultRolesNames.toArray(String[]::new));
-            }
 
             event.client(client.getClientId()).success();
             return client;
@@ -188,11 +172,6 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
             rep.setRegistrationAccessToken(registrationAccessToken);
         }
 
-        Stream<String> defaultRolesNames = getDefaultRolesStream(client);
-        if (defaultRolesNames != null) {
-            rep.setDefaultRoles(defaultRolesNames.toArray(String[]::new));
-        }
-
         event.client(client.getClientId()).success();
         return rep;
     }
@@ -222,6 +201,7 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
             }
         }
 
+        validateUntrustedAttributes(rep, client);
         stripPrivilegedAttributes(rep);
         if (auth.isRegistrationAccessToken()
                 && rep.isServiceAccountsEnabled() != null
@@ -249,21 +229,11 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
         }
 
         RepresentationToModel.updateClient(rep, client, session);
-        RepresentationToModel.updateClientProtocolMappers(rep, client);
         RepresentationToModel.updateClientScopes(rep, client);
-
-        if (rep.getDefaultRoles() != null) {
-            updateDefaultRoles(client, rep.getDefaultRoles());
-        }
 
         rep = ModelToRepresentation.toRepresentation(client, session);
 
         rep.setSecret(client.getSecret());
-
-        Stream<String> defaultRolesNames = getDefaultRolesStream(client);
-        if (defaultRolesNames != null) {
-            rep.setDefaultRoles(defaultRolesNames.toArray(String[]::new));
-        }
 
         if (auth.isRegistrationAccessToken()) {
             String registrationAccessToken;
@@ -290,6 +260,40 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
 
         event.client(client.getClientId()).success();
         return rep;
+    }
+
+    private void validateUntrustedAttributes(ClientRepresentation rep, ClientModel existingClient) {
+        if (auth.isBearerToken()) {
+            // Admin callers retain authority to manage Vault expressions
+            return;
+        }
+
+        if (isVaultExpression(rep.getSecret()) && (existingClient == null
+                || !Objects.equals(rep.getSecret(), existingClient.getSecret()))) {
+            throw new ErrorResponseException(
+                    ErrorCodes.INVALID_CLIENT_METADATA,
+                    "Vault expressions cannot be set via client registration",
+                    Response.Status.BAD_REQUEST
+            );
+        }
+
+        if (rep.getAttributes() != null) {
+            for (Map.Entry<String, String> entry : rep.getAttributes().entrySet()) {
+                if (isVaultExpression(entry.getValue()) && (existingClient == null
+                        || !Objects.equals(entry.getValue(),
+                                existingClient.getAttribute(entry.getKey())))) {
+                    throw new ErrorResponseException(
+                            ErrorCodes.INVALID_CLIENT_METADATA,
+                            "Vault expressions cannot be set via client registration",
+                            Response.Status.BAD_REQUEST
+                    );
+                }
+            }
+        }
+    }
+
+    private boolean isVaultExpression(String secret) {
+        return secret != null && secret.startsWith("${vault.") && secret.endsWith("}");
     }
 
 
@@ -340,53 +344,6 @@ public abstract class AbstractClientRegistrationProvider implements ClientRegist
 
     @Override
     public void close() {
-    }
-
-    /* ===========  default roles =========== */
-
-    private void addDefaultRole(ClientModel client, String name) {
-        client.getRealm().getDefaultRole().addCompositeRole(getOrAddRoleId(client, name));
-    }
-
-    private RoleModel getOrAddRoleId(ClientModel client, String name) {
-        RoleModel role = client.getRole(name);
-        if (role == null) {
-            role = client.addRole(name);
-        }
-        return role;
-    }
-
-    private Stream<String> getDefaultRolesStream(ClientModel client) {
-        return client.getRealm().getDefaultRole().getCompositesStream()
-                .filter(role -> role.isClientRole() && Objects.equals(role.getContainerId(), client.getId()))
-                .map(RoleModel::getName);
-    }
-
-    private void updateDefaultRoles(ClientModel client, String... defaultRoles) {
-        List<String> defaultRolesArray = Arrays.asList(String.valueOf(defaultRoles));
-        Collection<String> entities = getDefaultRolesStream(client).collect(Collectors.toList());
-        Set<String> already = new HashSet<>();
-        ArrayList<String> remove = new ArrayList<>();
-        for (String rel : entities) {
-            if (! defaultRolesArray.contains(rel)) {
-                remove.add(rel);
-            } else {
-                already.add(rel);
-            }
-        }
-        removeDefaultRoles(client, remove.toArray(new String[] {}));
-
-        for (String roleName : defaultRoles) {
-            if (!already.contains(roleName)) {
-                addDefaultRole(client, roleName);
-            }
-        }
-    }
-
-    private void removeDefaultRoles(ClientModel client, String... defaultRoles) {
-        for (String defaultRole : defaultRoles) {
-            client.getRealm().getDefaultRole().removeCompositeRole(client.getRole(defaultRole));
-        }
     }
 
     protected List<String> getAllowedOrigins() {

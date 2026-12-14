@@ -30,7 +30,7 @@ import { useAccess } from "../context/access/Access";
 import { useRealm } from "../context/realm-context/RealmContext";
 import { Environment } from "../environment-types";
 import helpUrls from "../help-urls";
-import { emptyFormatter, exportClient } from "../util";
+import { exportClient } from "../util";
 import { convertClientToUrl } from "../utils/client-url";
 import { translationFormatter } from "../utils/translationFormatter";
 import { InitialAccessTokenList } from "./initial-access/InitialAccessTokenList";
@@ -78,11 +78,14 @@ const ClientName = (client: ClientRepresentation) => {
   );
 };
 
-const ClientDescription = (client: ClientRepresentation) => (
-  <TableText wrapModifier="truncate">
-    {emptyFormatter()(client.description) as string}
-  </TableText>
-);
+const ClientDescription = (client: ClientRepresentation) => {
+  const { t } = useTranslation();
+  return (
+    <TableText wrapModifier="truncate">
+      {translationFormatter(t)(client.description) as string}
+    </TableText>
+  );
+};
 
 const ClientHomeLink = (client: ClientRepresentation) => {
   const { environment } = useEnvironment<Environment>();
@@ -160,11 +163,11 @@ export default function ClientsSection() {
     return adminClient.clients.find({ ...params });
   };
 
-  const useTab = (tab: ClientsTab) => useRoutableTab(toClients({ realm, tab }));
+  const tab = (tab: ClientsTab) => toClients({ realm, tab });
 
-  const listTab = useTab("list");
-  const initialAccessTokenTab = useTab("initial-access-token");
-  const clientRegistrationTab = useTab("client-registration");
+  const listTab = useRoutableTab(tab("list"));
+  const initialAccessTokenTab = useRoutableTab(tab("initial-access-token"));
+  const clientRegistrationTab = useRoutableTab(tab("client-registration"));
 
   const [toggleDeleteDialog, DeleteConfirm] = useConfirmDialog({
     titleKey: t("clientDelete", { clientId: selectedClient?.clientId }),

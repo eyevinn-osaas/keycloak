@@ -44,7 +44,7 @@ test.describe.serial("Masthead tests", () => {
       await clickGlobalHelp(page);
       await expect(getDocumentationLink(page)).toHaveAttribute(
         "href",
-        "https://www.keycloak.org/docs/latest/server_admin/index.html",
+        "https://www.keycloak.org/guides#server-admin",
       );
     });
 
@@ -104,6 +104,12 @@ test.describe.serial("Masthead tests", () => {
     });
     test("Mobile menu is shown when in mobile view", async ({ page }) => {
       await assertIsMobileView(page);
+    });
+
+    test("Mobile menu toggle has an accessible name", async ({ page }) => {
+      await expect(
+        page.getByTestId("options-kebab-toggle"),
+      ).toHaveAccessibleName("Options");
     });
 
     test("Enable/disable help mode in mobile view", async ({ page }) => {

@@ -27,18 +27,15 @@ import org.keycloak.representations.idm.ClientPolicyConditionConfigurationRepres
 import org.keycloak.services.clientpolicy.ClientPolicyContext;
 import org.keycloak.services.clientpolicy.ClientPolicyException;
 import org.keycloak.services.clientpolicy.ClientPolicyVote;
-import org.keycloak.services.clientpolicy.context.AuthorizationRequestContext;
+import org.keycloak.services.clientpolicy.context.AuthorizationRequestParametersContext;
 import org.keycloak.services.clientpolicy.context.ImplicitHybridTokenResponse;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.jboss.logging.Logger;
 
 /**
  * @author <a href="mailto:ggrazian@redhat.com">Giuseppe Graziano/a>
  */
 public class GrantTypeCondition extends AbstractClientPolicyConditionProvider<GrantTypeCondition.Configuration> {
-
-    private static final Logger logger = Logger.getLogger(GrantTypeCondition.class);
 
     public GrantTypeCondition(KeycloakSession session) {
         super(session);
@@ -72,8 +69,9 @@ public class GrantTypeCondition extends AbstractClientPolicyConditionProvider<Gr
     public ClientPolicyVote applyPolicy(ClientPolicyContext context) throws ClientPolicyException {
 
         switch (context.getEvent()) {
+            case AUTHORIZATION_REQUEST_REDIRECT_URI:
             case AUTHORIZATION_REQUEST:
-                if (isGrantMatching((AuthorizationRequestContext)context)) return ClientPolicyVote.YES;
+                if (isGrantMatching((AuthorizationRequestParametersContext)context)) return ClientPolicyVote.YES;
                 return ClientPolicyVote.NO;
             case TOKEN_REFRESH:
             case TOKEN_REFRESH_RESPONSE:
@@ -88,6 +86,7 @@ public class GrantTypeCondition extends AbstractClientPolicyConditionProvider<Gr
                 if (isGrantMatching(OAuth2Constants.CLIENT_CREDENTIALS)) return ClientPolicyVote.YES;
                 return ClientPolicyVote.NO;
             case TOKEN_EXCHANGE_REQUEST:
+            case TOKEN_EXCHANGE_DELEGATION_REQUEST:
             case TOKEN_EXCHANGE_RESPONSE:
                 if (isGrantMatching(OAuth2Constants.TOKEN_EXCHANGE_GRANT_TYPE)) return ClientPolicyVote.YES;
                 return ClientPolicyVote.NO;
@@ -115,7 +114,7 @@ public class GrantTypeCondition extends AbstractClientPolicyConditionProvider<Gr
         }
     }
 
-    private boolean isGrantMatching(AuthorizationRequestContext request) {
+    private boolean isGrantMatching(AuthorizationRequestParametersContext request) {
         if (request == null) return false;
         return isGrantMatchingResponseType(request.getAuthorizationEndpointRequest().getResponseType());
     }
@@ -128,20 +127,22 @@ public class GrantTypeCondition extends AbstractClientPolicyConditionProvider<Gr
     private boolean isGrantMatchingResponseType(String responseType) {
         if (responseType == null) return false;
         try {
-            OIDCResponseType parsedResponseType = OIDCResponseType.parse(responseType);
-            if (parsedResponseType.hasResponseType(OIDCResponseType.CODE)) {
-                return isGrantMatching(OAuth2Constants.AUTHORIZATION_CODE);
-            }
-            else if (parsedResponseType.isImplicitFlow()) {
-                return isGrantMatching(OAuth2Constants.IMPLICIT);
-            }
-            else if (parsedResponseType.isImplicitOrHybridFlow()) {
-                return isGrantMatching(OAuth2Constants.AUTHORIZATION_CODE) || isGrantMatching(OAuth2Constants.IMPLICIT);
-            }
-            else {
-                return false;
-            }
+            return isGrantMatchingResponseType(OIDCResponseType.parse(responseType));
         } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private boolean isGrantMatchingResponseType(OIDCResponseType parsedResponseType) {
+        if (parsedResponseType == null) return false;
+        if (parsedResponseType.isImplicitFlow()) {
+            return isGrantMatching(OAuth2Constants.IMPLICIT);
+        } else if (parsedResponseType.isImplicitOrHybridFlow()) {
+            // hybrid, the response carries a code and a front channel token
+            return isGrantMatching(OAuth2Constants.AUTHORIZATION_CODE) || isGrantMatching(OAuth2Constants.IMPLICIT);
+        } else if (parsedResponseType.hasResponseType(OIDCResponseType.CODE)) {
+            return isGrantMatching(OAuth2Constants.AUTHORIZATION_CODE);
+        } else {
             return false;
         }
     }

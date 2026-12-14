@@ -41,6 +41,7 @@ import jakarta.persistence.criteria.Root;
 import org.keycloak.authorization.AuthorizationProvider;
 import org.keycloak.authorization.fgap.AdminPermissionsSchema;
 import org.keycloak.authorization.jpa.entities.PolicyEntity;
+import org.keycloak.authorization.jpa.entities.ScopeEntity;
 import org.keycloak.authorization.model.Policy;
 import org.keycloak.authorization.model.Resource;
 import org.keycloak.authorization.model.ResourceServer;
@@ -247,6 +248,22 @@ public class JPAPolicyStore implements PolicyStore {
     }
 
     @Override
+    public boolean existsByResourceTypeAndConfig(ResourceServer resourceServer, String resourceType, String configKey, String configValue) {
+        TypedQuery<String> query = entityManager.createNamedQuery("findPolicyIdByResourceTypeAndConfig", String.class);
+
+        // pending changes are flushed, unlike other queries, so that a policy created or changed in the same transaction is
+        // not missed, as callers rely on a false result to skip work, e.g. evaluating the denies inherited from ancestor groups
+        query.setFlushMode(FlushModeType.AUTO);
+        query.setParameter("serverId", resourceServer.getId());
+        query.setParameter("type", resourceType);
+        query.setParameter("configKey", configKey);
+        query.setParameter("configValue", configValue);
+        query.setMaxResults(1);
+
+        return !query.getResultList().isEmpty();
+    }
+
+    @Override
     public List<Policy> findByScopes(ResourceServer resourceServer, List<Scope> scopes) {
         if (scopes==null || scopes.isEmpty()) {
             return Collections.emptyList();
@@ -384,9 +401,9 @@ public class JPAPolicyStore implements PolicyStore {
 
         query.select(from.get("id"));
 
-        Join<Object, Object> scope = from.join("scopes");
-        MapJoin<Object, Object, Object> config = from.joinMap("config");
-        Join<Object, Object> associatedPolicy = from.join("associatedPolicies");
+        Join<PolicyEntity, ScopeEntity> scope = from.join("scopes");
+        MapJoin<PolicyEntity, String, String> config = from.joinMap("config");
+        Join<PolicyEntity, PolicyEntity> associatedPolicy = from.join("associatedPolicies");
 
         List<Predicate> predicates = new LinkedList<>();
 
@@ -403,7 +420,7 @@ public class JPAPolicyStore implements PolicyStore {
         predicates.add(cb.equal(config.value(), resourceType));
 
         if (configKey != null) {
-            MapJoin<Object, Object, Object> associatedPolicyConfig = associatedPolicy.joinMap("config");
+            MapJoin<PolicyEntity, String, String> associatedPolicyConfig = associatedPolicy.joinMap("config");
             List<Predicate> configValuePredicates = new LinkedList<>();
 
             predicates.add(cb.equal(associatedPolicyConfig.key(), configKey));

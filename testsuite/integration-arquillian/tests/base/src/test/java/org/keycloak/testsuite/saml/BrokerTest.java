@@ -18,6 +18,7 @@ package org.keycloak.testsuite.saml;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ import org.keycloak.admin.client.resource.UserResource;
 import org.keycloak.authentication.authenticators.broker.IdpReviewProfileAuthenticatorFactory;
 import org.keycloak.broker.saml.SAMLIdentityProviderConfig;
 import org.keycloak.broker.saml.SAMLIdentityProviderFactory;
+import org.keycloak.common.util.PemUtils;
 import org.keycloak.dom.saml.v2.SAML2Object;
 import org.keycloak.dom.saml.v2.assertion.AssertionType;
 import org.keycloak.dom.saml.v2.assertion.AttributeStatementType;
@@ -47,6 +49,8 @@ import org.keycloak.dom.saml.v2.assertion.SubjectType;
 import org.keycloak.dom.saml.v2.protocol.AuthnRequestType;
 import org.keycloak.dom.saml.v2.protocol.NameIDPolicyType;
 import org.keycloak.dom.saml.v2.protocol.ResponseType;
+import org.keycloak.dom.saml.v2.protocol.StatusCodeType;
+import org.keycloak.dom.saml.v2.protocol.StatusType;
 import org.keycloak.models.AuthenticationExecutionModel.Requirement;
 import org.keycloak.protocol.saml.SamlPrincipalType;
 import org.keycloak.representations.idm.AuthenticationExecutionInfoRepresentation;
@@ -55,11 +59,13 @@ import org.keycloak.representations.idm.UserRepresentation;
 import org.keycloak.representations.idm.UserSessionRepresentation;
 import org.keycloak.saml.BaseSAML2BindingBuilder;
 import org.keycloak.saml.SAML2LoginResponseBuilder;
+import org.keycloak.saml.SAML2NameIDBuilder;
 import org.keycloak.saml.common.constants.JBossSAMLURIConstants;
 import org.keycloak.saml.common.exceptions.ConfigurationException;
 import org.keycloak.saml.common.exceptions.ProcessingException;
 import org.keycloak.saml.processing.core.parsers.saml.xmldsig.XmlDSigQNames;
 import org.keycloak.saml.processing.core.parsers.util.HasQName;
+import org.keycloak.saml.processing.core.saml.v2.common.IDGenerator;
 import org.keycloak.saml.processing.core.saml.v2.common.SAMLDocumentHolder;
 import org.keycloak.saml.processing.core.saml.v2.util.XMLTimeUtil;
 import org.keycloak.testframework.realm.IdentityProviderBuilder;
@@ -69,6 +75,7 @@ import org.keycloak.testsuite.util.saml.SamlBackchannelArtifactResolveReceiver;
 
 import org.apache.http.Header;
 import org.apache.http.HttpHeaders;
+import org.apache.http.util.EntityUtils;
 import org.hamcrest.Matchers;
 import org.junit.Test;
 import org.junit.jupiter.api.Assertions;
@@ -77,8 +84,9 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-import static org.keycloak.saml.SignatureAlgorithm.RSA_SHA1;
+import static org.keycloak.saml.SignatureAlgorithm.RSA_SHA256;
 import static org.keycloak.testsuite.util.Matchers.isSamlStatusResponse;
+import static org.keycloak.testsuite.util.Matchers.statusCodeIsHC;
 import static org.keycloak.testsuite.util.SamlClient.Binding.POST;
 import static org.keycloak.testsuite.util.SamlClient.Binding.REDIRECT;
 
@@ -106,6 +114,7 @@ public class BrokerTest extends AbstractSamlTest {
           .attribute(SAMLIdentityProviderConfig.POST_BINDING_AUTHN_REQUEST, "false")
           .attribute(SAMLIdentityProviderConfig.BACKCHANNEL_SUPPORTED, "false")
           .attribute(SAMLIdentityProviderConfig.ARTIFACT_BINDING_RESPONSE, "false")
+          .attribute(SAMLIdentityProviderConfig.SIGNING_CERTIFICATE_KEY, REALM_SIGNING_CERTIFICATE)
           .build();
         return identityProvider;
     }
@@ -136,6 +145,25 @@ public class BrokerTest extends AbstractSamlTest {
         } catch (ConfigurationException | ProcessingException ex) {
             throw new RuntimeException(ex);
         }
+    }
+
+    private SAML2Object createInvalidNameIdPolicyResponse(SAML2Object so, URI topLevelStatus) {
+        AuthnRequestType req = (AuthnRequestType) so;
+        ResponseType res = new ResponseType(IDGenerator.create("ID_"), XMLTimeUtil.getIssueInstant());
+        res.setInResponseTo(req.getID());
+        res.setDestination(req.getAssertionConsumerServiceURL().toString());
+        res.setIssuer(SAML2NameIDBuilder.value("https://saml.idp/saml").build());
+
+        StatusCodeType secondLevelCode = new StatusCodeType();
+        secondLevelCode.setValue(JBossSAMLURIConstants.STATUS_INVALID_NAMEIDPOLICY.getUri());
+        StatusCodeType topLevelCode = new StatusCodeType();
+        topLevelCode.setValue(topLevelStatus);
+        topLevelCode.setStatusCode(secondLevelCode);
+        StatusType status = new StatusType();
+        status.setStatusCode(topLevelCode);
+        res.setStatus(status);
+
+        return res;
     }
 
     @Test
@@ -181,6 +209,7 @@ public class BrokerTest extends AbstractSamlTest {
               // Virtually perform login at IdP (return artificial SAML response)
               .processSamlResponse(REDIRECT)
                 .transformObject(this::createAuthnResponse)
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY).signAssertions()
                 .targetAttributeSamlResponse()
                 .targetUri(getSamlBrokerUrl(REALM_NAME))
                 .build()
@@ -217,6 +246,7 @@ public class BrokerTest extends AbstractSamlTest {
               // Virtually perform login at IdP (return artificial SAML response)
               .processSamlResponse(REDIRECT)
                 .transformObject(this::createAuthnResponse)
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY).signAssertions()
                 .targetAttributeSamlResponse()
                 .targetUri(getSamlBrokerUrl(REALM_NAME))
                 .build()
@@ -229,6 +259,38 @@ public class BrokerTest extends AbstractSamlTest {
             assertThat(((ResponseType) samlResponse.getSamlObject()).getInResponseTo(), is(serviceProvidersId.get()));
         } finally {
             clearUsers(realm);
+        }
+    }
+
+    @Test
+    public void testInvalidNameIdPolicyWithResponderStatusShowsDedicatedError() throws IOException {
+        assertInvalidNameIdPolicyShowsDedicatedError(JBossSAMLURIConstants.STATUS_RESPONDER.getUri());
+    }
+
+    @Test
+    public void testInvalidNameIdPolicyWithRequesterStatusShowsDedicatedError() throws IOException {
+        assertInvalidNameIdPolicyShowsDedicatedError(URI.create("urn:oasis:names:tc:SAML:2.0:status:Requester"));
+    }
+
+    private void assertInvalidNameIdPolicyShowsDedicatedError(URI topLevelStatus) throws IOException {
+        final RealmResource realm = adminClient.realm(REALM_NAME);
+
+        try (IdentityProviderCreator idp = new IdentityProviderCreator(realm, addIdentityProvider("https://saml.idp/saml"))) {
+            String page = new SamlClientBuilder()
+              .authnRequest(getAuthServerSamlEndpoint(REALM_NAME), SAML_CLIENT_ID_SALES_POST, SAML_ASSERTION_CONSUMER_URL_SALES_POST, POST).build()
+              .login().idp(SAML_BROKER_ALIAS).build()
+              .processSamlResponse(REDIRECT)
+                .transformObject(so -> { return createInvalidNameIdPolicyResponse(so, topLevelStatus); })
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY)
+                .targetAttributeSamlResponse()
+                .targetUri(getSamlBrokerUrl(REALM_NAME))
+                .build()
+              .executeAndTransform(response -> {
+                  assertThat(response, statusCodeIsHC(Status.OK));
+                  return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+              });
+
+            assertThat(page, Matchers.containsString("could not satisfy the requested NameID policy format"));
         }
     }
 
@@ -255,6 +317,7 @@ public class BrokerTest extends AbstractSamlTest {
                     // Virtually perform login at IdP (return artificial SAML response)
                     .processSamlResponse(REDIRECT)
                     .transformObject(this::createAuthnResponse)
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY).signAssertions()
                     .transformObject(resp -> {
                         final ResponseType rt = (ResponseType) resp;
 
@@ -345,9 +408,9 @@ public class BrokerTest extends AbstractSamlTest {
 
         BaseSAML2BindingBuilder<BaseSAML2BindingBuilder> sb = new BaseSAML2BindingBuilder();
         try {
-            KeyPair keyPair = new KeyPair(SAML_CLIENT_SALES_POST_SIG_PUBLIC_KEY_PK, SAML_CLIENT_SALES_POST_SIG_PRIVATE_KEY_PK);
+            KeyPair keyPair = new KeyPair(PemUtils.decodePublicKey(REALM_PUBLIC_KEY), PemUtils.decodePrivateKey(REALM_PRIVATE_KEY));
             sb.signWith("kn", keyPair)
-              .signatureAlgorithm(RSA_SHA1)
+              .signatureAlgorithm(RSA_SHA256)
               .signAssertions()
               .signAssertion(doc);
         } catch (ProcessingException ex) {
@@ -376,6 +439,7 @@ public class BrokerTest extends AbstractSamlTest {
               // Virtually perform login at IdP (return artificial SAML response)
               .processSamlResponse(REDIRECT)
                 .transformObject(this::createAuthnResponse)
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY)
                 .transformDocument(BrokerTest::signAndAddCustomNamespaceElementToSignature)
                 .targetAttributeSamlResponse()
                 .targetUri(getSamlBrokerUrl(REALM_NAME))
@@ -429,6 +493,7 @@ public class BrokerTest extends AbstractSamlTest {
               // Virtually perform login at IdP (return artificial SAML response)
               .processSamlResponse(REDIRECT)
               .transformObject(this::createAuthnResponse)
+                .signWith(REALM_PRIVATE_KEY, REALM_PUBLIC_KEY).signAssertions()
               .transformObject(resp -> {  // always invent a new user identified by a different email address
                   ResponseType rt = (ResponseType) resp;
                   AssertionType a = rt.getAssertions().get(0).getAssertion();
@@ -466,9 +531,11 @@ public class BrokerTest extends AbstractSamlTest {
 
         try (SamlBackchannelArtifactResolveReceiver samlBackchannelArtifactResolveReceiver = new SamlBackchannelArtifactResolveReceiver(
                 8082,
-                realm.clients().findByClientId(SAML_CLIENT_ID_SALES_POST).get(0)
+                realm.clients().findByClientId(SAML_CLIENT_ID_SALES_POST).get(0),
+                REALM_PUBLIC_KEY, REALM_PRIVATE_KEY
         )) {
 
+            samlBackchannelArtifactResolveReceiver.setSignResponse(true);
             samlBackchannelArtifactResolveReceiver.setDestination(getSamlBrokerUrl(REALM_NAME).toString());
 
             IdentityProviderRepresentation rep = addIdentityProvider("https://saml.idp/saml");

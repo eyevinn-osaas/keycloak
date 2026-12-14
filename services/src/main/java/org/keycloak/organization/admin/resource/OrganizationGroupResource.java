@@ -282,6 +282,7 @@ public class OrganizationGroupResource {
 
                 // Move the group if it's not already a child of this group
                 if (!Objects.equals(child.getParentId(), group.getId())) {
+                    GroupUtils.checkAdminGroupRoles(group, auth);
                     session.groups().moveGroup(realm, child, group);
                 }
                 adminEvent.operation(OperationType.UPDATE);
@@ -289,6 +290,15 @@ public class OrganizationGroupResource {
             } else {
                 // CREATE new subgroup
                 child = organizationProvider.createGroup(organization, groupName, group);
+
+                // set description and attributes
+                if (rep.getDescription() != null) {
+                    child.setDescription(rep.getDescription());
+                }
+                if (rep.getAttributes() != null) {
+                    rep.getAttributes().forEach(child::setAttribute);
+                }
+
                 URI uri = session.getContext().getUri().getAbsolutePathBuilder()
                         .path(child.getId()).build();
                 builder.status(201).location(uri);
