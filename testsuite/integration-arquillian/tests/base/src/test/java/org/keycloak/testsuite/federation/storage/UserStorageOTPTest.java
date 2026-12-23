@@ -158,6 +158,7 @@ public class UserStorageOTPTest extends AbstractTestRealmKeycloakTest {
             // Dummy OTP code won't work when configure new OTP
             loginConfigTotpPage.configure(DummyUserFederationProvider.HARDCODED_OTP);
             Assertions.assertEquals("Invalid authenticator code.", loginConfigTotpPage.getInputCodeError());
+            events.clear();
 
             // This will save the credential to the local DB
             String totpSecret = loginConfigTotpPage.getTotpSecret();
@@ -168,9 +169,6 @@ public class UserStorageOTPTest extends AbstractTestRealmKeycloakTest {
             Assertions.assertTrue(oauth.parseLoginResponse().isSuccess());
 
             // Logout
-            EventAssertion.assertSuccess(events.poll()).type(EventType.UPDATE_TOTP)
-                    .details(Details.CREDENTIAL_TYPE, OTPCredentialModel.TYPE)
-                    .userId(userRep.getId());
             EventAssertion.assertSuccess(events.poll()).type(EventType.UPDATE_CREDENTIAL)
                     .details(Details.CREDENTIAL_TYPE, OTPCredentialModel.TYPE)
                     .userId(userRep.getId());

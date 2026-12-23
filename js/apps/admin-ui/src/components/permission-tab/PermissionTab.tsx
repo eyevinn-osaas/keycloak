@@ -35,12 +35,7 @@ import { useConfirmDialog } from "../confirm-dialog/ConfirmDialog";
 
 import "./permissions-tab.css";
 
-type PermissionScreenType =
-  | "clients"
-  | "users"
-  | "groups"
-  | "roles"
-  | "identityProviders";
+type PermissionScreenType = "clients" | "users" | "groups" | "roles";
 
 type PermissionsTabProps = {
   id?: string;
@@ -78,11 +73,6 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
         return adminClient.groups.updatePermission({ id: id! }, { enabled });
       case "roles":
         return adminClient.roles.updatePermission({ id: id! }, { enabled });
-      case "identityProviders":
-        return adminClient.identityProviders.updatePermission(
-          { alias: id! },
-          { enabled },
-        );
     }
   };
 
@@ -105,10 +95,6 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
               return adminClient.groups.listPermissions({ id: id! });
             case "roles":
               return adminClient.roles.listPermissions({ id: id! });
-            case "identityProviders":
-              return adminClient.identityProviders.listPermissions({
-                alias: id!,
-              });
           }
         })(),
       ]),
@@ -134,19 +120,19 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
   }
 
   return (
-    <PageSection variant="light">
+    <PageSection hasBodyWrapper={false}>
       <DisableConfirm />
-      <Card isFlat>
+      <Card>
         <CardTitle>{t("permissions")}</CardTitle>
         <CardBody>
           {t(`${type}PermissionsHint`)}
-          <Form isHorizontal className="pf-v5-u-pt-md">
+          <Form isHorizontal className="pf-v6-u-pt-md">
             <FormGroup
               hasNoPaddingTop
               className="permission-label"
               label={t("permissionsEnabled")}
               fieldId="permissionsEnabled"
-              labelIcon={
+              labelHelp={
                 <HelpItem
                   helpText={t("permissionsEnabledHelp")}
                   fieldLabelId="permissionsEnabled"
@@ -157,7 +143,6 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
                 id="permissionsEnabled"
                 data-testid="permissionSwitch"
                 label={t("on")}
-                labelOff={t("off")}
                 isChecked={permission.enabled}
                 onChange={async (_event, enabled) => {
                   if (enabled) {
@@ -175,7 +160,7 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
       </Card>
       {permission.enabled && (
         <>
-          <Card isFlat className="pf-v5-u-mt-lg">
+          <Card className="pf-v6-u-mt-lg">
             <CardTitle>{t("permissionsList")}</CardTitle>
             <CardBody>
               <Trans i18nKey="permissionsListIntro">
@@ -184,8 +169,8 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
               </Trans>
             </CardBody>
           </Card>
-          <Card isFlat className="keycloak__permission__permission-table">
-            <CardBody className="pf-v5-u-p-0">
+          <Card className="keycloak__permission__permission-table">
+            <CardBody className="pf-v6-u-p-0">
               <Table aria-label={t("permissionsList")} variant="compact">
                 <Thead>
                   <Tr>
@@ -201,7 +186,7 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
                     ([name]) => name,
                   ).map(([name, id]) => (
                     <Tr key={id}>
-                      <Td>
+                      <Td dataLabel={t("permissionsScopeName")}>
                         <Link
                           to={toPermissionDetails({
                             realm,
@@ -213,7 +198,7 @@ export const PermissionsTab = ({ id, type }: PermissionsTabProps) => {
                           {name}
                         </Link>
                       </Td>
-                      <Td>
+                      <Td dataLabel={t("description")}>
                         {t(`scopePermissions.${type}.${name}-description`)}
                       </Td>
                       <Td isActionCell>

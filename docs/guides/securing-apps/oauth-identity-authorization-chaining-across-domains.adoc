@@ -5,11 +5,12 @@
 <@tmpl.guide
 title="OAuth Identity and Authorization Chaining Across Domains"
 priority=140
-summary="Guide for the draft about OAuth Identity and Authorization Chaining Across Domains.">
+summary="Configure identity and authorization chaining across two {project_name} realms using RFC 10092.">
 
-Applications can require access to resources that are distributed across multiple trust domains where each trust domain has its own OAuth 2.0 authorization server. A request may transverse multiple resource servers in multiple trust domains before completing.
+An application may need to access resources in multiple trust domains, each with its own OAuth 2.0 authorization server.
 
-The link:https://datatracker.ietf.org/doc/html/draft-ietf-oauth-identity-chaining/[OAuth Identity and Authorization Chaining Across Domains] is a draft specification that refers to this scenario as **chaining**. It defines a common pattern for combining two standards:
+link:https://datatracker.ietf.org/doc/html/rfc10092[OAuth Identity and Authorization Chaining Across Domains (RFC 10092)] defines how to preserve identity and authorization information across these domains.
+This process, called **chaining**, combines two standards.
 
 * link:https://datatracker.ietf.org/doc/html/rfc8693[OAuth 2.0 Token Exchange (RFC8693)] to produce a JWT assertion targeted at the destination domain.
 * link:https://datatracker.ietf.org/doc/html/rfc7523[JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants (RFC7523)] to convert the assertion into a valid access token in the destination domain.
@@ -31,8 +32,6 @@ image::identity-authorization-chaining.dio.svg[Identity and Authorization Chaini
 * **Token Exchange**: Used in domain A to produce a JWT assertion for domain B. Domain B is configured as an audience that can be restricted via token exchange. See <@links.securingapps id="token-exchange" anchor="_standard-token-exchange" /> for more information.
 * **JWT Authorization Grant**: Used in domain B to validate the assertion and issue an access token. Domain A is configured as an Identity Provider that is used to validate the assertion. See <@links.securingapps id="jwt-authorization-grant" /> for more information.
 
-WARNING: OAuth Identity and Authorization Chaining Across Domains is still in draft, it is not yet a definitive standard.
-
 == Overview of the complete flow
 
 To access resources in `domainb` from a client authenticated in `domaina`, you need to complete these three steps:
@@ -51,10 +50,10 @@ For more information about Standard Token Exchange, see <@links.securingapps id=
 
 This client will also be the client configured in `domainb` for the identity provider access. Go to **Clients** and click **Create Client**.
 
-* **Client ID**: http://localhost:8080/realms/domainb (issuer for `domainb`).
+* **Client ID**: `+http://localhost:8080/realms/domainb+` (issuer for `domainb`).
 * **Name**: domainb
 * Enable **Client authentication**. The credential will be used to configure the Identity Provider in `domainb`.
-* **Valid redirect URIs**: http://localhost:8080/realms/domainb/broker/domaina/endpoint/* (IdP endpoint in `domainb`)
+* **Valid redirect URIs**: `+http://localhost:8080/realms/domainb/broker/domaina/endpoint/*+` (IdP endpoint in `domainb`)
 * **Valid post logout redirect URIs**: `+`
 
 .Client that represents domainb in domaina
@@ -75,7 +74,7 @@ In the **Mappers** tab, click **Configure a new mapper** and select **Audience**
 
 * **Mapper type**: Audience
 * **Name**: domainb-audience
-* **Included Client Audience**:  http://localhost:8080/realms/domainb
+* **Included Client Audience**:  `+http://localhost:8080/realms/domainb+`
 * **Add to access token**: On
 
 .Client scope mapper for domainb audience
@@ -137,7 +136,8 @@ curl -s -X POST \
   --data-urlencode "subject_token=$token1"
 ----
 
-The resulting token `token2` is a JWT assertion (not a bearer token) that must be presented to `domainb` via JWT Authorization Grant to obtain a valid access token.
+Use the JWT returned in the `access_token` field as `token2`.
+Present it as the `assertion` in a JWT Authorization Grant request to the token endpoint of `domainb` to obtain an access token for the protected resource.
 
 You have now completed the configuration in `domaina`. Next, you need to configure `domainb` to accept the JWT assertion and convert it into a valid access token.
 
@@ -152,8 +152,8 @@ For more information about JWT Authorization Grant, see <@links.securingapps id=
 Create a Identity Provider to establish the trust relationship with `domaina`. In **Identity providers**, click the **OpenID Connect v1.0** type.
 
 * **Alias**: domaina
-* **Discovery endpoint**: http://localhost:8080/realms/domaina/.well-known/openid-configuration (load OpenID metadata from the discovery endpoint of `domaina`)
-* **Client ID**: http://localhost:8080/realms/domainb (client created in `domaina` that represents `domainb`)
+* **Discovery endpoint**: `+http://localhost:8080/realms/domaina/.well-known/openid-configuration+` (load OpenID metadata from the discovery endpoint of `domaina`)
+* **Client ID**: `+http://localhost:8080/realms/domainb+` (client created in `domaina` that represents `domainb`)
 * **Client Secret**: <copy the secret for the client>
 
 .Identity Provider for domaina
@@ -180,7 +180,7 @@ image::jwt-authorization-grant-oidc-clientb.png[Client for JWT authorization gra
 
 To test the JWT Authorization Grant, the sample user created in `domaina` should be linked in `domainb`. You can just access to the account page in `domainb`:
 
-* In a browser go to the account page in `domainb`: http://localhost:8080/realms/domainb/account
+* In a browser go to the account page in `domainb`: `+http://localhost:8080/realms/domainb/account+`
 * Click `domaina` button to use the Identity Provider to login.
 * The browser is redirected to login page in `domaina`.
 * Log in using the test user and the password assigned previously.
